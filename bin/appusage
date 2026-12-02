@@ -253,7 +253,7 @@ def calcOverallStat(logDirs):
     # Go through each file in the log dir, but skip .err files
     for file in glob(logDir+nodesRegex):
       # Skip the .err files, if the nodesRegex expression includes those
-      if ".err" in file:
+      if ".err" in file or ".illegal" in file:
         continue
 
       # Get the name of the compute node from the file name

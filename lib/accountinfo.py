@@ -185,8 +185,9 @@ def querySlurm():
         cpu_billing_split = cpu_billing.split('=')
         if len(cpu_billing_split) != 2:
           continue
-        quota = cpu_billing_split[1].strip()
-        account_quota[account] = "%d" % (int(account_quota[account]) + int(quota))
+        mins = cpu_billing_split[1].strip()
+        hours = int(mins) / 60
+        account_quota[account] = "%d" % (int(account_quota[account]) + hours)
 
   # Get the usage for each account from Slurm
   for account in accounts:
