@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-import time, getopt, sys, os, grp, subprocess
+import time, sys, os, grp, subprocess, argparse
 from glob import glob
 from datetime import date, datetime, timedelta
 import configparser
@@ -717,7 +717,7 @@ def calcPerDayStat(logDirs):
     # Go through each file in the log dir, but skip .err files
     for file in glob(logDir+nodesRegex):
       # Skip the .err files, if the nodesRegex expression includes those
-      if ".err" in file:
+      if ".err" in file or ".illegal" in file:
         continue
 
       # Prosess each line in this log-file
@@ -727,7 +727,7 @@ def calcPerDayStat(logDirs):
           continue
 
         # Find the max. number of cores for each job
-        nCores = int(cores)
+        nCores = int(float(cores))
         if not jobid in max_cores_per_job or nCores > max_cores_per_job[jobid]:
           max_cores_per_job[jobid] = nCores
 
@@ -745,7 +745,7 @@ def calcPerDayStat(logDirs):
     # Go through each file in the log dir, but skip .err files
     for file in glob(logDir+nodesRegex):
       # Skip the .err files, if the nodesRegex expression includes those
-      if ".err" in file:
+      if ".err" in file or ".illegal" in file:
         continue
 
       # Prosess each line in this log-file
@@ -1848,9 +1848,6 @@ def printParallelism(samples, avg_jobs_per_month, jobs_count_per_month, memory_j
     first = 1
     last_proj = category_projects[c][-1:]
     for p in category_projects[c]:
-      if p in SYSTEM_PROJECTS:
-        continue
-
       if not first:
         if len(line) <= 78:
           line = line + ", "
@@ -1990,48 +1987,75 @@ def exec_cmd(cmdline):
 
 # ******************************************************************************
 
-# Print the help text
-def usage():
-    print('Usage: appusage [options]')
-    print()
-    print('Display executable name/software package and how long it was running on the')
-    print('machine for the displayed period. Information about the programs that specific_users')
-    print('run on compute nodes is gathered at regular intervals. This program writes a')
-    print('report about that data.')
-    print()
-    print('The names of the executable files are divided into categories that the system')
-    print('administrators of this computer have made. If you notice a miss classification,')
-    print('then please notify the system administrators about this.')
-    print()
-    print('The percentages are the number of times that an executable or a group of')
-    print('executables appear in the recorded data compared with the size of the sample')
-    print('database. These numbers are thefore not related to the total number of CPU')
-    print('hours that are available.')
-    print()
-    print('Two numbers are displayed under "Typical/max nodes". The first is the number')
-    print('of nodes that most frequently was used and the second is the maximum number')
-    print('of nodes that have been used. Under "Cores/node" is shown the average used')
-    print('number of cores for the given executable.')
-    print()
-    print('options:')
-    print('  -s, --startDate=     Start date on the format YYYY-MM-DD.')
-    print('  -e, --endDate=       End date on the format YYYY-MM-DD.')
-    print('  -u, --user=          Show only data for a single user.')
-    print('  -U, --users          Show a list over what software that each user is using.')
-    print('  -p, --project=       Show only data for a single project.')
-    print('  -E, --exe=           Show all users that have used a specific executable.')
-    print('  -r, --raw            Show raw numbers instead of percentages.')
-    print('  -c, --cores          Show the average number of cores used per job per user')
-    print('                       per project.')
-    print('  --report             Produce a spreadsheet with project statistics')
-    print('  --jobsizes=          Shows a list with job sizes for each category.')
-    print('                       Argument is min. number of jobs required per job size.')
-    print('                       Default is pct, but actual number if --raw is specified.')
-    print('  --period=            Shows data from the specified period(s).')
-    print('  --periods=           Example: --periods=2016.2,2017.1')
-    print('  --parallel           Shows info about the parallelism of the jobs')
+first=1
+def parsePeriods(a):
+  global first
+  global startDate, endDate
+  global categories
 
-    print('  -h                   Show this help message and exit.')
+  if ',' in a:
+    periods = a.split(',')
+  elif ';' in a:
+    periods = a.split(';')
+  elif ':' in a:
+    periods = a.split(':')
+  else:
+    periods = [ a ]
+
+  logDirs = []
+  for period in periods:
+    logDir = rootDir + "log-" + period + "/"
+    logDirs.append(logDir)
+    old_log = 1
+
+    if not os.path.exists(logDir):
+      print("Error: no log data exists for " + period)
+      sys.exit(2)
+
+    # Update the list of categories
+    categoryFile = logDir + 'category-list'
+    if os.path.exists(categoryFile):
+      for line in open(categoryFile):
+        category = line.rstrip('\n')
+        if not category in categories:
+          categories.append( category )
+
+    start = period.find('.') - 2
+    end   = start + 2
+    year  = period[start:end]
+    start = period.find('.') + 1
+    end   = start + 1
+    try:
+      n = int(period[start:end].strip())
+    except:
+      n = -1
+    if n != 1 and n != 2:
+      # print help information and exit:
+      print('Error: wrong period format. Example: 2017.1')
+      print('Try \'appusage -h\' for more information.')
+      sys.exit(2)
+
+    if n == 1:
+      start = "%s0401" % (year)
+      end   = "%s0930 235959" % (year)
+    else:
+      start = "%s1001" % (year)
+      end   = "%2d0331 235959" % (int(year)+1)
+    newStart = float(time.mktime( time.strptime(start, "%y%m%d") ))
+    newEnd = float(time.mktime( time.strptime(end, "%y%m%d %H%M%S") ))
+
+    if first:
+      startDate = newStart
+      endDate   = newEnd
+    else:
+      if newStart < startDate:
+        startDate = newStart
+      if newEnd > endDate:
+        endDate = newEnd
+
+    first = 0
+
+  return logDirs
 
 # ******************************************************************************
 
@@ -2048,157 +2072,135 @@ def main():
   logDir  = rootDir + "log/"
   logDirs = [ logDir ]
 
-  # Get the command line options
-  try:
-    opts, args = getopt.getopt(sys.argv[1:], "s:e:u:Up:P:E:hHgrR:c", ["startDate=", "endDate=", "user=", "users", "project=", "period=", "periods=", "exe=", "help", "generate", "raw", "cores", "report", "jobsizes=", "parallel"])
-  except getopt.GetoptError as err:
-    # print help information and exit:
-    print('Error: %s' % (str(err)))
-    print('Try \'appusage -h\' for more information.')
-    sys.exit(2)
+  parser = argparse.ArgumentParser(
+    prog = 'Appusage',
+    description = '''\
+Displays executable name/software package and how long it was running on the machine for the displayed period. Information about the programs that specific_users run on compute nodes is gathered at regular intervals. This program writes a report about that data.
 
-  specific_users = []
-  specific_projects = []
-  for o, a in opts:
-    if o in ('-u', '--user'):
-      # check if the user name exists
-      accountinfo.check_username(a)
-      # check if the user has the right to check this user
-      accountinfo.check_priv(a)
+The names of the executable files are divided into categories that the system administrators of this computer have made. If you notice a miss classification, then please notify the system administrators about this.
 
-      # add the user to the list of specific_users
-      specific_users.append(a)
-    elif o in ('-U', '--users'):
-      users_mode = 1
-    elif o in ('-p', '--project'):
-      # find the user name of the person using appusage
-      username = os.environ.get("LOGNAME")
+The percentages are the number of times that an executable or a group of executables appear in the recorded data compared with the size of the sample database. These numbers are thefore not related to the total number of CPU hours that are available.
 
-      # check whether this user is a member of the project
-      accountinfo.check_priv(username, a)
+Two numbers are displayed under "Typical/max nodes". The first is the number of nodes that most frequently was used and the second is the maximum number of nodes that have been used. Under "Cores/node" is shown the average used number of cores for the given executable.'''
+)
 
-      # add this project to the list of specific_projects
-      specific_projects.append(a)
-    elif o in ('--period', '--periods'):
-      if ',' in a:
-        periods = a.split(',')
-      elif ';' in a:
-        periods = a.split(';')
-      elif ':' in a:
-        periods = a.split(':')
-      else:
-        periods = [ a ]
+  parser.add_argument('-e', '--endDate', type=ascii, help='End date on the format YYYY-MM-DD.')
+  parser.add_argument('-E', '--exe', type=ascii, help='Show all users that have used a specific executable.')
+  parser.add_argument('-g', '--generate', help='Generate the output again.', action="store_true")
+  parser.add_argument('-j', '--jobsizes', type=int, help='Shows a list with job sizes for each category. Argument is min. number of jobs required per job size. Default is pct, but actual number if --raw is specified.')
+  parser.add_argument('-p', '--project', type=ascii, help='Show only data for a single project.')
+  parser.add_argument('-s', '--startDate', type=ascii, help='Start date on the format YYYY-MM-DD.')
+  parser.add_argument('-u', '--user', type=ascii, help='Show only data for a single user.')
+  parser.add_argument('--cores', help='Show the average number of cores used per job per user per project.', action="store_true")
+  parser.add_argument('--parallel', help='Shows info about the parallelism of the jobs.', action="store_true")
+  parser.add_argument('--period', type=ascii, help='Shows data from the specified period(s).')
+  parser.add_argument('--periods', type=ascii, help='Example: --periods=2025.2,2026.1')
+  parser.add_argument('--raw', help='Show raw numbers instead of percentages.', action="store_true")
+  parser.add_argument('--report', help='Produce a spreadsheet with project statistics.', action="store_true")
+  parser.add_argument('--users', help='Show a list over what software that each user is using.', action="store_true")
 
-      logDirs = []
-      first = 1
-      for period in periods:
-        logDir = rootDir + "log-" + period + "/"
-        logDirs.append(logDir)
-        old_log = 1
+  args = parser.parse_args()
+  noopts = 1
 
-        if not os.path.exists(logDir):
-          print("Error: no log data exists for " + period)
-          sys.exit(2)
+  # Parse periods before startDate and endDate, so that they can be overridden
+  if args.period:
+    noopts = 0
+    a = args.period.strip("'")
+    logDirs = parsePeriods(a)
 
-        # Update the list of categories
-        categoryFile = logDir + 'category-list'
-        if os.path.exists(categoryFile):
-          for line in open(categoryFile):
-            category = line.rstrip('\n')
-            if not category in categories:
-              categories.append( category )
+  if args.periods:
+    noopts = 0
+    a = args.periods.strip("'")
+    logDirs = parsePeriods(a)
 
-        start = period.find('.') - 2
-        end   = start + 2
-        year  = period[start:end]
-        start = period.find('.') + 1
-        end   = start + 1
-        try:
-          n = int(period[start:end].strip())
-        except:
-          n = -1
-        if n != 1 and n != 2:
-          # print help information and exit:
-          print('Error: wrong period format. Example: 2017.1')
-          print('Try \'appusage -h\' for more information.')
-          sys.exit(2)
-
-        if n == 1:
-          start = "%s0401" % (year)
-          end   = "%s0930 235959" % (year)
-        else:
-          start = "%s1001" % (year)
-          end   = "%2d0331 235959" % (int(year)+1)
-        newStart = float(time.mktime( time.strptime(start, "%y%m%d") ))
-        newEnd = float(time.mktime( time.strptime(end, "%y%m%d %H%M%S") ))
-
-        if first:
-          startDate = newStart
-          endDate   = newEnd
-        else:
-          if newStart < startDate:
-            startDate = newStart
-          if newEnd > endDate:
-            endDate = newEnd
-
-        first = 0
-    elif o in ('-s', '--startDate'):
-      pass
-    elif o in ('-e', '--endDate'):
-      pass
-    elif o in ('-E', '--exe'):
-      specific_exe = a
-    elif o in ('-r', '--raw'):
-      raw_mode = 1
-    elif o in ('-c', '--cores'):
-      cores_mode = 1
-    elif o in ('--report'):
-      report_mode = 1
-    elif o in ('--jobsizes'):
-      jobsize_mode = 1
-      jobsize_min = a
-    elif o in ('--parallel'):
-      parallel_mode = 1
-    elif o in ('-h', '--help'):
-      usage()
-      sys.exit()
-    elif o in ('-H'):
-      usage()
-      sys.exit()
-    elif o in ('-g', '--generate'):
-      print_date = 1
-      pass # do nothing, since the if-statement below will now not be entered
-    else:
-      print("Error: unrecognized option '%s'" % (o))
+  if args.endDate:
+    noopts = 0
+    a = args.endDate.strip("'")
+    try: 
+      # Change the time in the last day of the period to 23:59:59
+      t = time.strptime(a, "%Y-%m-%d")
+      new_t = time.strptime("%02d:%02d:%02d:%02d:%02d:%02d" % (t.tm_year, t.tm_mon, t.tm_mday, 23, 59, 59), "%Y:%m:%d:%H:%M:%S")
+      endDate = float(time.mktime( new_t ))
+    except:
+      # print help information and exit:
+      print('Error: wrong date format for endDate: %s' % (a))
       print('Try \'appusage -h\' for more information.')
       sys.exit(2)
 
-  # Check for start date and end date last, so that the defaults set in the
-  # --period option can be overridden.
-  for o, a in opts:
-    if o in ('-s', '--startDate'):
-      try: 
-        startDate = float(time.mktime( time.strptime(a, "%Y-%m-%d") ))
-      except:
-        # print help information and exit:
-        print('Error: wrong date format for option %s' % (o))
-        print('Try \'appusage -h\' for more information.')
-        sys.exit(2)
-    elif o in ('-e', '--endDate'):
-      try: 
-        # Change the time in the last day of the period to 23:59:59
-        t = time.strptime(a, "%Y-%m-%d")
-        new_t = time.strptime("%02d:%02d:%02d:%02d:%02d:%02d" % (t.tm_year, t.tm_mon, t.tm_mday, 23, 59, 59), "%Y:%m:%d:%H:%M:%S")
+  if args.exe:
+    noopts = 0
+    a = args.exe.strip("'")
+    specific_exe = a
 
-        endDate = float(time.mktime( new_t ))
-      except:
-        # print help information and exit:
-        print('Error: wrong date format for option %s' % (o))
-        print('Try \'appusage -h\' for more information.')
-        sys.exit(2)
+  if args.generate:
+    noopts = 0
+    print_date = 1
+
+  if args.jobsizes:
+    noopts = 0
+    jobsize_mode = 1
+    jobsize_min =args.jobsizes 
+
+  if args.project:
+    noopts = 0
+    a = args.project.strip("'")
+
+    # find the user name of the person using appusage
+    username = os.environ.get("LOGNAME")
+
+    # check whether this user is a member of the project
+    accountinfo.check_priv(username, a)
+
+    # add this project to the list of specific_projects
+    specific_projects.append(a)
+
+  if args.startDate:
+    noopts = 0
+    a = args.startDate.strip("'")
+    try: 
+      t = time.strptime(a, "%Y-%m-%d")
+      new_t = time.strptime("%02d:%02d:%02d:%02d:%02d:%02d" % (t.tm_year, t.tm_mon, t.tm_mday, 23, 59, 59), "%Y:%m:%d:%H:%M:%S")
+      startDate = float(time.mktime( new_t ))
+    except:
+      # print help information and exit:
+      print('Error: wrong date format for startDate: %s' % (a))
+      print('Try \'appusage -h\' for more information.')
+      sys.exit(2)
+
+  if args.user:
+    noopts = 0
+    a = args.user.strip("'")
+
+    # check if the user name exists
+    accountinfo.check_username(a)
+    # check if the user has the right to check this user
+    accountinfo.check_priv(a)
+
+    # add the user to the list of specific_users
+    specific_users.append(a)
+
+  if args.cores:
+    noopts = 0
+    cores_mode = 1
+
+  if args.parallel:
+    noopts = 0
+    parallel_mode = 1
+
+  if args.raw:
+    noopts = 0
+    raw_mode = 1
+
+  if args.report:
+    noopts = 0
+    report_mode = 1
+
+  if args.users:
+    noopts = 0
+    users_mode = 1
 
   # if no options and the output file exists, then just show that file
-  if opts == []:
+  if noopts:
     if os.path.exists(logDir + 'output'):
       f = open(logDir + 'output', "r")
       text = f.read()
