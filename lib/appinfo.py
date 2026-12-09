@@ -39,10 +39,35 @@ def init(config, section, rootDir):
       words = line.split('\t')
       if len(words) < 2: # Skip empy lines
         continue
+
+      rule = words[0].strip()
+      category = words[len(words)-1].strip() 
+
+      # Method
+      #   1     in
+      #   2     startswith
+      #   3     endswith
+      #   4     fnmatch
+      #   5     exact
+      if '?' in rule:
+        method = 4
+      elif rule.startswith('*'):
+        if rule.endswith('*'):
+          method = 1
+        else:
+          method = 3
+      elif rule.endswith('*'):
+        method = 2
+      else:
+        method = 5
+
+      # Remove * from rules
+      if method < 4:
+        rule = rule.strip('*')
       
       # Multiple tabs separate the pattern and the appname, so store 
       # the first and the last word in a tuple
-      mapping = (words[0].strip(), words[len(words)-1].strip())
+      mapping = (method, rule, category)
 
       mappings.append(mapping)
 
@@ -52,15 +77,28 @@ def init(config, section, rootDir):
 def getAppName(path):
   global softwareDirs, softwareDirPatterns, mappings
 
-  # Search the list with application names
-  for pattern, app in mappings:
-    if fnmatch(path, pattern):
-      return app
-
-  # If not there, then use the directory name in the main software directory
+  # Search for the main software directories in the path
   for i in range(len(softwareDirPatterns)):
-    if fnmatch(path, softwareDirPatterns[i]):
+    if path.startswith(softwareDirPatterns[i]):
       return path.replace(softwareDirs[i], '').split('/')[0]
+
+  # Search the list with application names
+  for method, pattern, app in mappings:
+    if method == 1:
+      if pattern in path:
+        return app
+    elif method == 2:
+      if path.startswith(pattern):
+        return app
+    elif method == 3:
+      if path.endswith(pattern):
+        return app
+    elif method == 4:
+      if fnmatch(path, pattern):
+        return app
+    else: # method == 5
+      if path == pattern:
+        return app
 
   return "Unknown"
 
